@@ -117,6 +117,7 @@ html:has(#upload:not([hidden])) body{background:#000}
 .knob output{min-width:48px;font-variant-numeric:tabular-nums}
 .mixer{display:flex;gap:4px;align-items:flex-start}
 .strip span{min-height:2.2em}
+.strip.vol{margin-right:8px;padding-right:8px;border-right:1px solid var(--line,rgba(127,127,127,.3))} /* CJ (Dec 18): overall volume, same level as the Dojo tools' volume button */
 .mixer[hidden]{display:none}
 .strip{font-family:var(--f-ui);display:flex;flex-direction:column;align-items:center;gap:3px;width:56px;color:var(--muted);font-size:11px;line-height:1.1;text-align:center;cursor:pointer}
 .strip output{font-family:var(--f-ui);font-size:11px;color:var(--ink);font-variant-numeric:tabular-nums;min-height:13px}
@@ -322,6 +323,7 @@ body.stfirst .stpanel{max-width:none;margin-top:6px} .stline{position:relative;h
       <span class="lookSw" role="group" aria-label="Background"><span>Background</span> <button type="button" id="lookLight" aria-pressed="true">Light</button><button type="button" id="lookDark" aria-pressed="false">Dark</button></span>
     </div>
     <div class="mixer" id="mixer">
+      <label class="strip vol" for="mainVol" title="Overall volume"><output id="mainV">100%</output><input class="fader" id="mainVol" type="range" min="0" max="100" step="1" value="100"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5h3.5L11 5.5v13l-4.5-4H3z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg><span>Volume</span></label>
       <label class="strip" for="clickVol"><output id="clickV">off</output><input class="fader" id="clickVol" type="range" min="0" max="200" step="1" value="0"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 21h7L13 4h-2z"/><path d="M12 17l5-9"/><path d="M7 21h10"/></svg><span>Click</span></label>
       <label class="strip" for="vocal"><output id="vocalV">100%</output><input class="fader" id="vocal" type="range" min="0" max="200" step="1" value="100"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v4M9 21h6"/></svg><span>Vocals</span></label>
       <label class="strip" for="drumVol"><output id="drumV">…</output><input class="fader" id="drumVol" type="range" min="0" max="200" step="10" value="100" disabled><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="11" rx="8" ry="3"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/><path d="M6 3l4 6M18 3l-4 6"/></svg><span>Drums</span></label>
@@ -530,6 +532,9 @@ function blendCf(loc,m,lag){ const out={...loc,C:new Float32Array(loc.C.length),
 // ---------- build ----------
 let AC=null;
 const getAC=()=>AC||(AC=new (window.AudioContext||window.webkitAudioContext)());
+// overall volume (CJ Dec 18): everything you hear goes through this; saved like the Dojo tools' volume button ('dgu-vol', 0-100)
+let mainG=null; const mainLevel=()=>{ const v=+$('mainVol').value/100; return v*v; };
+const mainOut=ac=>{ if(!mainG){ mainG=ac.createGain(); mainG.gain.value=mainLevel(); mainG.connect(ac.destination); } return mainG; };
 $('buildBtn').addEventListener('click',build);
 let buildGen=0, building=false; const CANCEL={cancel:true};
 // picking a new file (or pressing "Load a different song") while a build is running stops it
@@ -1049,7 +1054,7 @@ function scheduleCut(param,ctxT0,songT0,level){
 function vocalLevel(){ return +$('vocal').value/100; } function clickLevel(){ return (+$('clickVol').value/100)**1.5*1.4; }
 function startAtTime(t,countBar,keep,four){
   const ac=getAC(); stopSrc();
-  nodes=buildGraph(ac,ac.destination,ST.audio,clickBuf,vocalLevel(),clickLevel(),ST.stems);
+  nodes=buildGraph(ac,mainOut(ac),ST.audio,clickBuf,vocalLevel(),clickLevel(),ST.stems);
   offsetAt=Math.max(0,Math.min(t,ST.audio.duration-0.1)); ciBar=null;
   if(countBar!=null){ // one bar of clicks first, landing on the downbeat of countBar
     const P=ST.song.beat, M=ST.meter, down=bT(countBar), now=ac.currentTime+0.06;
@@ -1071,7 +1076,7 @@ function restartHere(){ if(ciBar!=null && getAC().currentTime<ciUntil-0.1) start
 function countInSource(ac,when,skip=0,M=ST.meter,P=ST.song.beat,four=false){ const sr=ac.sampleRate, n=Math.ceil((M*P+0.1)*sr), buf=ac.createBuffer(1,n,sr), d=buf.getChannelData(0);
   for(let k=0;k<M;k++){ const f=k===0?1800:(!four&&ST.compound&&k%3===0)?1500:1200, amp=k===0?0.6:0.42, s0=Math.round(k*P*sr);
     for(let i=0;i<sr*0.04&&s0+i<n;i++){ const tt=i/sr; d[s0+i]+=amp*Math.sin(2*Math.PI*f*tt)*Math.exp(-tt*80)*Math.min(1,i/20); } }
-  const src=ac.createBufferSource(); src.buffer=buf; const g=ac.createGain(); g.gain.value=Math.max(clickLevel(),0.5); src.connect(g); g.connect(ac.destination); src.start(when,skip); return src; }
+  const src=ac.createBufferSource(); src.buffer=buf; const g=ac.createGain(); g.gain.value=Math.max(clickLevel(),0.5); src.connect(g); g.connect(mainOut(ac)); src.start(when,skip); return src; }
 function pause(){ pausedAt=songTime()+userSync/1000; playing=false; stopSrc(); $('play').textContent='Play'; update(true); }
 // section bar: jump to a section with a "1, 2, 3, 4" count before it starts (CJ)
 function jumpSection(i){ const t=bT(i); getAC().resume().then(()=>startAtTime(t,i,false,true)); pausedAt=t; update(true); }
@@ -1140,6 +1145,8 @@ function setupPlayer(){
   // slider right = highlight sooner (CJ found the old direction confusing); userSync keeps its old meaning so saved settings still work
   const sv=$('sync'); sv.value=-userSync; const showSync=()=>$('syncV').textContent=`${userSync<0?'+':userSync>0?'−':''}${Math.abs(userSync)} ms`; showSync();
   sv.addEventListener('input',()=>{ userSync=-(+sv.value); showSync(); try{localStorage.setItem('mcb-sync',userSync)}catch(e){} update(true,true); }); // don't jump the page back to the paused bar while adjusting
+  { const mv=$('mainVol'); try{ const v=localStorage.getItem('dgu-vol'); if(v!==null&&!isNaN(+v)) mv.value=Math.max(0,Math.min(100,+v)); }catch(e){} const showMain=()=>$('mainV').textContent=mv.value+'%'; showMain();
+    mv.addEventListener('input',()=>{ showMain(); try{localStorage.setItem('dgu-vol',mv.value)}catch(e){} if(mainG) mainG.gain.setTargetAtTime(mainLevel(),getAC().currentTime,0.015); }); }
   $('clickVol').addEventListener('input',()=>{ const v=+$('clickVol').value; $('clickV').textContent=v?v+'%':'off'; if(nodes) nodes.cg.gain.value=clickLevel(); });
   for(const id of STEMS) $(id).addEventListener('input',()=>{ showMix(); applyMix(); });
   const setMix=open=>{ $('mixer').hidden=!open; $('mixBtn').setAttribute('aria-expanded',String(open)); try{localStorage.setItem('mcb-mixer',open?'1':'0')}catch(e){} };
